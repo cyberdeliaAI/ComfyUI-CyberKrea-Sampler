@@ -78,6 +78,46 @@ class NodeTests(unittest.TestCase):
         self.assertEqual(args.kwargs["contraction"], 0)
         self.assertEqual(args.kwargs["detail_amount"], .7)
 
+    def test_reference_refinement_uses_neutral_controls_and_cfg_one(self):
+        latent = {"samples": torch.ones(1, 16, 1, 2, 2), "batch_index": [7]}
+        model, positive = object(), object()
+        run = Mock(return_value=latent)
+        with patch.object(self.nodes, "run_sampling", run):
+            self.nodes.CyberKreaSampler().sample(
+                model, positive, latent, 42, "reference", steps=3, denoise=.3,
+                negative=object())
+        args = run.call_args
+        self.assertIs(args.args[0], model)
+        self.assertIs(args.args[1], positive)
+        self.assertIs(args.args[3], latent)
+        self.assertIsNone(args.args[2])
+        sigmas = args.args[4]
+        self.assertEqual(len(sigmas), 4)
+        self.assertLess(sigmas[0], 1)
+        self.assertEqual(sigmas[-1], 0)
+        self.assertEqual(args.kwargs["contraction"], 1)
+        self.assertEqual(args.kwargs["eta0"], 0)
+        self.assertEqual(args.kwargs["detail_amount"], 0)
+        self.assertEqual(args.kwargs["order"], 1)
+
+    def test_zero_denoise_preserves_latent_and_skips_sampling(self):
+        latent = {"samples": torch.ones(1, 16, 1, 2, 2), "noise_mask": object()}
+        with patch.object(self.nodes, "run_sampling") as run:
+            result = self.nodes.CyberKreaSampler().sample(
+                object(), object(), latent, 42, "balanced", denoise=0)
+        run.assert_not_called()
+        self.assertIs(result[0], latent)
+
+    def test_new_widgets_do_not_shift_saved_workflow_values(self):
+        definition = self.nodes.CyberKreaSampler.INPUT_TYPES()
+        sockets = {"MODEL", "CONDITIONING", "LATENT", "VAE"}
+        widgets = [name for name, spec in
+                   {**definition["required"], **definition["optional"]}.items()
+                   if not isinstance(spec[0], str) or spec[0] not in sockets]
+        self.assertEqual(widgets, ["seed", "preset", "steps", "sampler", "restart_frac",
+                                  "sigma_r", "plunge", "detail", "eta0", "sigma_gate",
+                                  "contraction", "preview_method", "schedule_mode", "denoise"])
+
 
 if __name__ == "__main__":
     unittest.main()

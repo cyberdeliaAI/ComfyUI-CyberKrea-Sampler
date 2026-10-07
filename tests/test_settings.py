@@ -38,6 +38,8 @@ class SettingsTests(unittest.TestCase):
                  ("sigma_r", -1), ("detail", 2), ("eta0", 3),
                  ("sigma_gate", float("nan")), ("contraction", float("inf")),
                  ("contraction", "invalid")]
+        cases += [("denoise", -0.1), ("denoise", 1.1), ("denoise", float("nan")),
+                  ("schedule_mode", "unknown")]
         for key, value in cases:
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 self.nodes.resolve_settings("balanced", **{key: value})
@@ -45,7 +47,8 @@ class SettingsTests(unittest.TestCase):
             self.nodes.resolve_settings("raw/experimental")
 
     def test_ui_defaults_and_metadata_use_python_presets(self):
-        inputs = self.nodes.CyberKreaSampler.INPUT_TYPES()["required"]
+        definition = self.nodes.CyberKreaSampler.INPUT_TYPES()
+        inputs = {**definition["required"], **definition["optional"]}
         self.assertEqual(inputs["preset"][1]["cyberkrea_presets"], PRESETS)
         for key, value in PRESETS[DEFAULT_PRESET].items():
             self.assertEqual(inputs[key][1]["default"], value)

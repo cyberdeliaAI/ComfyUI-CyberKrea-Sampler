@@ -9,7 +9,7 @@ import math
 
 from .presets import ALPHA, DEFAULT_PRESET, GUIDANCE, PRESETS
 from .sampling import run_sampling
-from .schedules import build_schedule
+from .schedules import SCHEDULE_MODES, build_sampling_schedule
 
 
 CATEGORY = "CyberKrea"
@@ -23,6 +23,7 @@ _FLOAT_RANGES = {
     "restart_frac": (0.0, 0.60), "sigma_r": (0.0, 1.0),
     "detail": (0.0, 1.0), "eta0": (0.0, 2.0),
     "sigma_gate": (0.0, 1.0), "contraction": (0.0, 1.0),
+    "denoise": (0.0, 1.0),
 }
 
 _PREVIEW_TOOLTIP = (
@@ -31,7 +32,8 @@ _PREVIEW_TOOLTIP = (
     "in models/vae_approx and falls back to latent2rgb."
 )
 _NEGATIVE_TOOLTIP = (
-    "Optional. Leave disconnected when NegPiP already handles the negative prompt. "
+    "Optional. Ignored in reference schedule mode (CFG 1). "
+    "Leave disconnected when NegPiP already handles the negative prompt. "
     "When connected, CFG is 2.25 above sigma 0.9, ramps down to 1.0 at "
     "sigma 0.7, and stays at 1.0 below it."
 )
@@ -43,7 +45,7 @@ _VAE_TOOLTIP = (
 
 def resolve_settings(preset, steps=None, sampler=None, restart_frac=None,
                      sigma_r=None, plunge=None, detail=None, eta0=None,
-                     sigma_gate=None, contraction=None):
+                     sigma_gate=None, contraction=None, schedule_mode=None, denoise=1.0):
     """Fill omitted values from the preset; explicit controls always win."""
     if preset not in PRESETS:
         raise ValueError(f"Unknown CyberKrea preset: {preset}")
@@ -53,13 +55,17 @@ def resolve_settings(preset, steps=None, sampler=None, restart_frac=None,
         "restart_frac": restart_frac, "sigma_r": sigma_r, "plunge": plunge,
         "detail": detail, "eta0": eta0, "sigma_gate": sigma_gate,
         "contraction": contraction,
+        "schedule_mode": schedule_mode, "denoise": denoise,
     }
-    settings = {**PRESETS[preset], **{k: v for k, v in overrides.items() if v is not None}}
+    settings = {"denoise": 1.0, **PRESETS[preset],
+                **{k: v for k, v in overrides.items() if v is not None}}
     steps = settings["steps"]
     if not isinstance(steps, int) or isinstance(steps, bool) or not 1 <= steps <= 64:
         raise ValueError("steps must be an integer between 1 and 64")
     if settings["sampler"] not in _ORDER_FROM_SAMPLER_NAME:
         raise ValueError(f"Unknown sampler: {settings['sampler']}")
+    if settings["schedule_mode"] not in SCHEDULE_MODES:
+        raise ValueError(f"Unknown schedule mode: {settings['schedule_mode']}")
     if not isinstance(settings["plunge"], bool):
         raise ValueError("plunge must be a boolean")
     for name, (minimum, maximum) in _FLOAT_RANGES.items():
@@ -152,6 +158,7 @@ class CyberKreaSampler:
                     "max": 0.60,
                     "step": 0.01,
                     "tooltip": "Fraction of the existing step budget used by the restart. "
+                               "Only active with cyberkrea schedule and denoise=1. "
                                "Skipped when the budget is too small or sigma_r=0.",
                 }),
                 "sigma_r": ("FLOAT", {
@@ -163,7 +170,7 @@ class CyberKreaSampler:
                 }),
                 "plunge": ("BOOLEAN", {
                     "default": _DEFAULTS["plunge"],
-                    "tooltip": "Filled by the preset; may be switched manually.",
+                    "tooltip": "Only active with cyberkrea schedule and denoise=1.",
                 }),
                 "detail": ("FLOAT", {
                     "default": _DEFAULTS["detail"],
@@ -203,6 +210,20 @@ class CyberKreaSampler:
             "optional": {
                 "negative": ("CONDITIONING", {"tooltip": _NEGATIVE_TOOLTIP}),
                 "vae": ("VAE", {"tooltip": _VAE_TOOLTIP}),
+                # Append optional widgets to retain old workflow widget positions
+                # and allow older API prompts to omit the new controls.
+                "schedule_mode": (SCHEDULE_MODES, {
+                    "default": "cyberkrea",
+                    "tooltip": "reference uses exact Turbo sigmas (mu=1.15) and CFG 1; "
+                               "restart and plunge are ignored. Other manual controls still apply. "
+                               "Choose the reference preset for neutral controls.",
+                }),
+                "denoise": ("FLOAT", {
+                    "default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01,
+                    "tooltip": "1 generates from noise; below 1 refines an existing latent "
+                               "without restart/plunge. 0 passes it through unchanged. "
+                               "Preserved when switching presets.",
+                }),
             },
         }
 
@@ -215,13 +236,17 @@ class CyberKreaSampler:
                steps=None, sampler=None, restart_frac=None, sigma_r=None,
                plunge=None, detail=None, eta0=None, sigma_gate=None,
                contraction=None, preview_method="default",
-               negative=None, vae=None):
+               negative=None, vae=None, schedule_mode=None, denoise=1.0):
         settings = resolve_settings(
             preset, steps, sampler, restart_frac, sigma_r, plunge,
-            detail, eta0, sigma_gate, contraction,
+            detail, eta0, sigma_gate, contraction, schedule_mode, denoise,
         )
-        sigmas = build_schedule(
+        if settings["denoise"] == 0:
+            return _result_with_preview(latent_image, vae)
+        sigmas = build_sampling_schedule(
             settings["steps"],
+            schedule_mode=settings["schedule_mode"],
+            denoise=settings["denoise"],
             alpha=settings["alpha"],
             restart_frac=settings["restart_frac"],
             sigma_r=settings["sigma_r"],
@@ -231,7 +256,7 @@ class CyberKreaSampler:
             output = run_sampling(
                 model,
                 positive,
-                negative,
+                None if settings["schedule_mode"] == "reference" else negative,
                 latent_image,
                 sigmas,
                 seed=seed,

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+- Add a reference preset: eight Euler steps, exact fixed-mu Turbo reference
+  sigmas, CFG 1, and neutral noise/detail controls. Model patches remain active.
+- Add an explicit schedule mode and denoise control for latent refinement and
+  second-pass upscaling. Partial denoising skips plunge/restart and retains the
+  requested number of steps; denoise 0 passes the latent through unchanged.
+- Preserve denoise and preview settings when selecting presets. Append new
+  optional widgets so older workflows and API prompts keep existing behavior.
+- Retain the original full-denoise fast/balanced/quality schedules unchanged.
+- Document reference mode, ignored controls and a SesquiLSR refinement example.
+
 ## 0.3.1
 
 - Add 21:9 and 9:21 panoramic resolutions to every Empty Latent size tier.

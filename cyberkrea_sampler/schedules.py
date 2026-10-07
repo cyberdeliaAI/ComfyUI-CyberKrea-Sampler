@@ -9,6 +9,43 @@ from .presets import ALPHA
 
 TIMESTEPS = 10000
 PLUNGE_SIGMA_FLOOR = 0.75
+SCHEDULE_MODES = ["cyberkrea", "reference"]
+REFERENCE_MU = 1.15
+
+
+def build_sampling_schedule(n_steps: int, *, schedule_mode="cyberkrea", denoise=1.0,
+                            alpha=ALPHA, restart_frac=0.0, sigma_r=0.6, plunge=False):
+    """Full legacy trajectory or plain partial descent for latent refinement.
+
+    Reference follows krea-ai/krea-2's uniform t grid shifted by exp(1.15).
+    Partial denoising keeps the last n_steps of int(n_steps / denoise) steps,
+    without plunge/restart. Construct only the tail, even for tiny denoise.
+    """
+    if not isinstance(n_steps, int) or isinstance(n_steps, bool) or n_steps < 1:
+        raise ValueError("steps must be a positive integer")
+    if schedule_mode not in SCHEDULE_MODES:
+        raise ValueError(f"Unknown schedule mode: {schedule_mode}")
+    if not math.isfinite(denoise) or not 0 <= denoise <= 1:
+        raise ValueError("denoise must be finite and between 0 and 1")
+    if denoise == 0:
+        return torch.empty(0, dtype=torch.float32)
+    if schedule_mode == "cyberkrea" and denoise == 1:
+        return build_schedule(n_steps, alpha, restart_frac, sigma_r, plunge)
+    expanded_steps = n_steps / denoise
+    if not math.isfinite(expanded_steps):
+        raise ValueError("denoise is too small")
+    total = int(expanded_steps)
+    t = torch.arange(n_steps, -1, -1, dtype=torch.float64) / float(total)
+    if schedule_mode == "reference":
+        alpha = math.exp(REFERENCE_MU)
+    else:
+        if not math.isfinite(alpha) or alpha <= 0:
+            raise ValueError("alpha must be finite and greater than zero")
+        t_lo = alpha / (alpha + (TIMESTEPS - 1.0))
+        t = t_lo + (1 - t_lo) * t
+    sigmas = alpha * t / (1 + (alpha - 1) * t)
+    sigmas[-1] = 0
+    return sigmas.to(dtype=torch.float32)
 
 
 def sigma_from_t(t: float, alpha: float) -> float:

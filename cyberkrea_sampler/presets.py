@@ -9,6 +9,7 @@ GUIDANCE = {"delta": 1.25, "lo": 0.7, "hi": 0.9}
 DEFAULT_PRESET = "balanced"
 
 _COMMON = {
+    "schedule_mode": "cyberkrea",
     "sampler": "euler",
     "restart_frac": 0.25,
     "sigma_r": 0.65,
@@ -24,4 +25,9 @@ PRESETS = {
     # Ancestral updates clear the history used by euler_2m, so Euler already
     # describes the effective method at these defaults. Use eta0=0 to try AB2.
     "quality": {**_COMMON, "steps": 16, "detail": 0.70},
+    "reference": {
+        "schedule_mode": "reference", "steps": 8, "sampler": "euler",
+        "restart_frac": 0.0, "sigma_r": 0.65, "plunge": False,
+        "detail": 0.0, "eta0": 0.0, "sigma_gate": 0.10, "contraction": 1.0,
+    },
 }

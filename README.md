@@ -32,7 +32,7 @@ resolution selection and its own maintenance fixes.
 | `positive` | Positive conditioning from your prompt or NegPiP chain. |
 | `latent_image` | A 16-channel Krea 2 / Wan21 latent, such as the output from CyberKrea Empty Latent. |
 | `seed` | Controls the initial noise and all seeded sampling-noise streams for reproducible runs. |
-| `negative` | Optional negative conditioning. Connecting it enables the sigma-dependent CFG ramp described below. Leave it disconnected when NegPiP already handles negative concepts. |
+| `negative` | Optional negative conditioning. In `cyberkrea` schedule mode it enables the sigma-dependent CFG ramp described below. Ignored in `reference` mode, which uses CFG 1. Leave it disconnected when NegPiP already handles negative concepts. |
 | `vae` | Optional. Fully decodes the first image in the batch and displays a thumbnail on the node. This costs a full VAE decode for that image; the complete LATENT output is unchanged. |
 
 ### Sampler controls
@@ -42,17 +42,19 @@ then change any individual value without losing the rest of that preset.
 
 | Option | Description |
 |---|---|
-| `preset` | Loads `fast`, `balanced`, or `quality` sampling values into the controls. The preview choice is preserved. |
+| `preset` | Loads `fast`, `balanced`, `quality`, or `reference` values, including the schedule mode. Preview and denoise are preserved. |
 | `steps` | Number of denoising evaluations in the sampler loop, from 1 to 64. CFG and model patches can require additional work within each evaluation. |
 | `sampler` | `euler` is the first-order method used by all presets. `euler_2m` uses variable-step Adams–Bashforth history on consecutive deterministic steps; set `eta0=0` to explore this mode. Restarts and stochastic steps reset its history. |
-| `restart_frac` | Fraction of the existing step budget reserved for the restart pass. The restart is skipped if the budget cannot fit both descents. |
+| `restart_frac` | Fraction of the existing step budget reserved for the restart pass. Active only with `schedule_mode=cyberkrea` and `denoise=1`. Skipped if the budget cannot fit both descents. |
 | `sigma_r` | Noise level to jump back to at the restart. Higher values make the restart stronger. `0` disables restart and keeps the entire step budget for the first descent. |
-| `plunge` | Locks the main composition with a direct end step before the lower-sigma restart works on texture and detail. |
+| `plunge` | Takes a direct end step before the lower-sigma restart refines the image. Active only with `schedule_mode=cyberkrea` and `denoise=1`. |
 | `detail` | Strength of the detail sigma adjustment. Higher values emphasize fine detail; excessive values can look harsh. |
 | `eta0` | Maximum gated ancestral-noise strength during the middle of sampling. `0` disables this extra noise injection. |
 | `sigma_gate` | Eta noise is disabled at or below this sigma. Below `0.35`, strength ramps up to `eta0` at sigma `0.35`. A gate of `0.35` or higher uses a hard cutoff. |
 | `contraction` | Multiplies the initial noise: `1.0` leaves it unchanged, `0.70` is the preset value, and `0` removes it. Restart and ancestral noise are separate. Very low values are experimental. |
 | `preview_method` | `default` follows ComfyUI's global preview setting. Explicit overrides are `auto`, `latent2rgb`, `taesd`, and `none`. TAESD requires `lighttaew2_1` in `models/vae_approx`. The previous global setting is restored after sampling. |
+| `schedule_mode` | `cyberkrea` retains the existing schedule. `reference` uses the official Turbo uniform timestep grid with fixed `mu=1.15`, CFG 1 and no plunge/restart. Other manual controls still apply; select the `reference` preset to reset them to neutral values. |
+| `denoise` | `1.0` generates from noise. Values below 1 refine an existing or upscaled latent using the final requested steps of a longer, plain schedule, without plunge/restart. `0` returns the latent unchanged (an optional VAE thumbnail can still be decoded). |
 
 Preset defaults:
 
@@ -61,21 +63,53 @@ Preset defaults:
 | fast | 8 | 0.50 | euler |
 | balanced | 12 | 0.60 | euler |
 | quality | 16 | 0.70 | euler |
+| reference | 8 | 0.00 | euler |
 
-All presets use `restart_frac=0.25`, `sigma_r=0.65`, `plunge=true`, `eta0=1.0`,
+Fast, balanced and quality use `restart_frac=0.25`, `sigma_r=0.65`, `plunge=true`, `eta0=1.0`,
 `sigma_gate=0.10`, and `contraction=0.70`. Quality previously displayed
 `euler_2m`, but these stochastic defaults never used its second-order step;
 the updated sampler selection describes the same effective sampling behavior.
 
-One step always uses the full `[1, 0]` descent. A restart needs at least two
+The `reference` preset selects `schedule_mode=reference`, `restart_frac=0`,
+`plunge=false`, `detail=0`, `eta0=0`, and `contraction=1`. With its default Euler
+sampler this provides a neutral baseline based on the
+[official Krea 2 Turbo sampling code](https://github.com/krea-ai/krea-2/blob/main/sampling.py).
+The fixed shift is independent of image resolution. LoRAs, NegPiP and other
+patches on the supplied MODEL remain active; selecting this preset does not
+remove them. Changing its manual controls can move away from that baseline.
+
+### Refinement and latent upscaling
+
+For a second pass, connect an already generated, VAE-encoded or enlarged latent:
+
+```text
+first-pass latent -> SesquiLSR (Wan 2.1) -> CyberKrea Sampler -> VAE Decode
+```
+
+Start with `preset=reference`, `steps=3` and `denoise=0.30`, using the same Krea 2
+model and matching positive conditioning. This is a starting point for testing,
+not a guarantee of image quality. Lower denoise generally preserves more of the
+source; higher denoise allows more changes. An empty latent has no image to refine.
+
+For `0 < denoise < 1`, the schedule uses the final `steps` transitions from a
+plain schedule with `int(steps / denoise)` total steps. This happens in both
+schedule modes; plunge and restart are bypassed, while detail, eta and contraction
+remain manually controllable. Denoise is a schedule fraction, not a direct sigma
+value. Three steps at 0.30 still execute three denoising evaluations.
+
+Preset changes preserve denoise. Set it back to `1.0` when returning to full
+text-to-image generation. No extra enhancer package is required.
+
+At full denoise, one step always uses the full `[1, 0]` descent. A restart needs at least two
 steps without plunge, or three with plunge. Smaller budgets fall back to a
 single descent while preserving the requested evaluation count.
 
-With a `negative` input connected, CFG is exactly `1.0` at sigma ≤ `0.7`,
+In `cyberkrea` schedule mode with a `negative` input connected, CFG is exactly `1.0` at sigma ≤ `0.7`,
 smoothly rises to `2.25` between `0.7` and `0.9`, and stays `2.25` above `0.9`.
 This is a ramp with a plateau, not a bounded window. ComfyUI's CFG=1 optimization
 can apply at low sigma unless a model patch disables it. Without `negative`,
 the sampler uses CFG `1.0` throughout.
+The `reference` schedule always uses CFG `1.0` and ignores the negative input.
 
 ### API and saved workflows
 
@@ -91,6 +125,12 @@ them. Headless clients can obtain the templates from
 `CyberKreaSampler.input.required.preset[1].cyberkrea_presets`, and merge their
 overrides before submitting the prompt. Direct Python callers can use
 `resolve_settings("quality", steps=20)` to fill omitted values from a preset.
+
+The new `schedule_mode` and `denoise` widgets are appended after the existing
+widgets. Older workflows and API prompts can omit them: existing presets retain
+the CyberKrea schedule and full denoise. A direct call with `preset="reference"`
+and no schedule override resolves to the reference schedule. Frontend preset
+selection fills `schedule_mode` visibly; it never silently rewrites a saved choice.
 
 ## CyberKrea Empty Latent
 

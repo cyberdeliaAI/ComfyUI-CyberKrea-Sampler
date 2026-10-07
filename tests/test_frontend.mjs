@@ -19,7 +19,7 @@ function loadExtension(filename) {
 function makeNodeType(definition) {
     return class Node {
         constructor() {
-            this.widgets = Object.entries(definition.input.required).map(([name, [type, options]]) => ({
+            this.widgets = Object.entries({ ...definition.input.required, ...definition.input.optional }).map(([name, [type, options]]) => ({
                 name, value: options?.default ?? (Array.isArray(type) ? type[0] : undefined),
                 options: { values: Array.isArray(type) ? [...type] : undefined },
             }));
@@ -43,11 +43,13 @@ let callbackReceiver;
 node.widget("preset").callback = function () { callbackReceiver = this; return "callback-result"; };
 assert.equal(node.onNodeCreated(), "created-result");
 assert.equal(node.widget("steps").value, 12);
+node.widget("denoise").value = 0.3;
 for (const [name, values] of Object.entries(samplerData.input.required.preset[1].cyberkrea_presets)) {
     node.widget("preset").value = name;
     assert.equal(node.widget("preset").callback(name), "callback-result");
     assert.equal(callbackReceiver, node.widget("preset"));
     for (const [key, value] of Object.entries(values)) assert.equal(node.widget(key).value, value);
+    assert.equal(node.widget("denoise").value, 0.3);
 }
 node.widget("steps").value = 23;
 assert.equal(node.onConfigure(), "configured-result");
