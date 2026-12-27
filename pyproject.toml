@@ -9,7 +9,7 @@ dependencies = []
 
 [project.urls]
 Repository = "https://github.com/cyberdeliaAI/ComfyUI-CyberKrea-Sampler"
-Homepage = "https://www.cyberdelia.nl"
+Homepage = "https://cyberrealistic.com"
 "Bug Tracker" = "https://github.com/cyberdeliaAI/ComfyUI-CyberKrea-Sampler/issues"
 
 [tool.comfy]
